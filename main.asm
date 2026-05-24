@@ -1,0 +1,248 @@
+;===========================================================
+; Hybrid 24-Hour Digital Clock - HARDCODED START TIME
+;===========================================================
+
+.include "m328Pdef.inc"
+
+.def TEMP     = R16
+.def TEMP2    = R17
+.def SECONDS  = R18
+.def MINUTES  = R19
+.def HOURS    = R20
+.def LCD_DATA = R21
+.def PREV_PIN = R22
+
+.cseg
+.org 0x0000
+    RJMP MAIN
+
+.org 0x0034
+MAIN:
+    LDI TEMP, HIGH(RAMEND)
+    OUT SPH, TEMP
+    LDI TEMP, LOW(RAMEND)
+    OUT SPL, TEMP
+
+    ; --- CHANGE START TIME HERE ---
+    LDI SECONDS, 0      ; Start at 00 seconds
+    LDI MINUTES, 57   ; Start at 30 minutes
+    LDI HOURS,   8     ; Start at 14 (2:00 PM)
+    ; ------------------------------
+
+    CLR PREV_PIN
+
+    ; Setup Ports
+    LDI TEMP, (1<<PB3)|(1<<PB4)
+    OUT DDRB, TEMP
+    LDI TEMP, 0x3C
+    OUT DDRD, TEMP
+    CBI PORTD, PD7
+
+    RCALL LCD_INIT
+
+    RCALL LCD_ROW0
+    LDI ZL, LOW(STR_TITLE<<1)
+    LDI ZH, HIGH(STR_TITLE<<1)
+    RCALL LCD_PRINT_STRING
+
+    RCALL DISPLAY_TIME
+
+LOOP:
+    IN TEMP, PIND
+    ANDI TEMP, (1<<PD7)
+    TST TEMP
+    BREQ PIN_IS_LOW
+    TST PREV_PIN
+    BRNE STORE_STATE
+    RCALL DELAY_5MS
+    IN TEMP, PIND
+    ANDI TEMP, (1<<PD7)
+    TST TEMP
+    BREQ STORE_STATE
+    
+    RCALL INCREMENT_TIME
+    RCALL DISPLAY_TIME
+
+WAIT_LOW:
+    IN TEMP, PIND
+    ANDI TEMP, (1<<PD7)
+    TST TEMP
+    BRNE WAIT_LOW
+    CLR PREV_PIN
+    RJMP LOOP
+
+PIN_IS_LOW:
+    CLR PREV_PIN
+    RJMP LOOP
+
+STORE_STATE:
+    MOV PREV_PIN, TEMP
+    RJMP LOOP
+
+;===========================================================
+; LCD & TIME LOGIC (SAME AS PREVIOUS WORKING CODE)
+;===========================================================
+; ... [Keep all previous LCD_INIT, SEND, and DELAY routines] ...
+
+LCD_INIT:
+    RCALL DELAY_50MS            
+    LDI LCD_DATA, 0x30
+    RCALL LCD_SEND_NIBBLE_ONLY
+    RCALL DELAY_5MS
+    RCALL LCD_SEND_NIBBLE_ONLY
+    RCALL DELAY_200US
+    RCALL LCD_SEND_NIBBLE_ONLY
+    RCALL DELAY_200US
+    LDI LCD_DATA, 0x20
+    RCALL LCD_SEND_NIBBLE_ONLY
+    RCALL DELAY_200US
+    LDI LCD_DATA, 0x28
+    RCALL LCD_WRITE_CMD
+    LDI LCD_DATA, 0x0C
+    RCALL LCD_WRITE_CMD
+    LDI LCD_DATA, 0x06
+    RCALL LCD_WRITE_CMD
+    LDI LCD_DATA, 0x01
+    RCALL LCD_WRITE_CMD
+    RCALL DELAY_5MS
+    RET
+
+LCD_WRITE_CMD:
+    CBI PORTB, PB4              
+    RJMP LCD_SEND_BYTE
+
+LCD_WRITE_DATA:
+    SBI PORTB, PB4              
+
+LCD_SEND_BYTE:
+    PUSH LCD_DATA
+    RCALL LCD_SEND_NIBBLE       
+    POP LCD_DATA
+    SWAP LCD_DATA
+    RCALL LCD_SEND_NIBBLE       
+    RCALL DELAY_200US           
+    RET
+
+LCD_SEND_NIBBLE:
+    PUSH TEMP
+    IN TEMP, PORTD
+    ANDI TEMP, 0xC3             
+    BST LCD_DATA, 4
+    BLD TEMP, PD5
+    BST LCD_DATA, 5
+    BLD TEMP, PD4
+    BST LCD_DATA, 6
+    BLD TEMP, PD3
+    BST LCD_DATA, 7
+    BLD TEMP, PD2
+    OUT PORTD, TEMP
+    RCALL LCD_PULSE_EN
+    POP TEMP
+    RET
+
+LCD_SEND_NIBBLE_ONLY:
+    LDI TEMP, 0
+    BST LCD_DATA, 4
+    BLD TEMP, PD5
+    BST LCD_DATA, 5
+    BLD TEMP, PD4
+    BST LCD_DATA, 6
+    BLD TEMP, PD3
+    BST LCD_DATA, 7
+    BLD TEMP, PD2
+    OUT PORTD, TEMP
+    RCALL LCD_PULSE_EN
+    RET
+
+LCD_PULSE_EN:
+    SBI PORTB, PB3              
+    RCALL DELAY_200US           
+    CBI PORTB, PB3              
+    RCALL DELAY_200US
+    RET
+
+LCD_ROW0:
+    LDI LCD_DATA, 0x81          
+    RCALL LCD_WRITE_CMD
+    RET
+
+LCD_ROW1:
+    LDI LCD_DATA, 0xC4          
+    RCALL LCD_WRITE_CMD
+    RET
+
+LCD_PRINT_STRING:
+    LPM LCD_DATA, Z+
+    TST LCD_DATA
+    BREQ DONE_STR
+    RCALL LCD_WRITE_DATA
+    RJMP LCD_PRINT_STRING
+DONE_STR: RET
+
+DISPLAY_TIME:
+    RCALL LCD_ROW1
+    MOV TEMP, HOURS
+    RCALL PRINT_TWO_DIGITS
+    LDI LCD_DATA, ':'
+    RCALL LCD_WRITE_DATA
+    MOV TEMP, MINUTES
+    RCALL PRINT_TWO_DIGITS
+    LDI LCD_DATA, ':'
+    RCALL LCD_WRITE_DATA
+    MOV TEMP, SECONDS
+    RCALL PRINT_TWO_DIGITS
+    RET
+
+PRINT_TWO_DIGITS:
+    LDI TEMP2, '0'
+DIV_10:
+    CPI TEMP, 10
+    BRLO DIV_10_DONE
+    SUBI TEMP, 10
+    INC TEMP2
+    RJMP DIV_10
+DIV_10_DONE:
+    MOV R0, TEMP                
+    MOV LCD_DATA, TEMP2         
+    RCALL LCD_WRITE_DATA
+    MOV LCD_DATA, R0            
+    SUBI LCD_DATA, -'0'         
+    RCALL LCD_WRITE_DATA
+    RET
+
+INCREMENT_TIME:
+    INC SECONDS
+    CPI SECONDS, 60
+    BRLO INC_RET
+    CLR SECONDS
+    INC MINUTES
+    CPI MINUTES, 60
+    BRLO INC_RET
+    CLR MINUTES
+    INC HOURS
+    CPI HOURS, 24
+    BRLO INC_RET
+    CLR HOURS
+INC_RET: RET
+
+DELAY_50MS:
+    LDI R24, 0xFF
+    LDI R25, 0xFF
+D50M: SBIW R24, 1
+    BRNE D50M
+    RET
+
+DELAY_5MS:
+    LDI R24, 0xFF
+    LDI R25, 0x1F
+D5M: SBIW R24, 1
+    BRNE D5M
+    RET
+
+DELAY_200US:
+    LDI R24, 0xFF
+D200U: DEC R24
+    BRNE D200U
+    RET
+
+STR_TITLE: .db "Digital Clock", 0
